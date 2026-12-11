@@ -3,7 +3,7 @@
 A Markdown writing app built with Qt Quick and C++ that automatically follows system dark/light mode.
 
 Omascribe is based on [Omawrite](https://github.com/omacom-io/omawrite) and is now at
-**1.0.0**. This fork is maintained at
+**1.1.0**. This fork is maintained at
 [RolandDumit/omascribe](https://github.com/RolandDumit/omascribe).
 
 <img width="2948" height="3227" alt="screenshot-2026-06-23_15-24-08" src="https://github.com/user-attachments/assets/4e930c0d-edda-4046-b444-a59eff523329" />
@@ -18,7 +18,7 @@ Install the current checkout as an Arch package from a terminal:
 bin/install
 ```
 
-This builds and installs `omascribe` 1.0.0-1 through makepkg and pacman, including
+This builds and installs `omascribe` 1.1.0-1 through makepkg and pacman, including
 the application launcher and icon. Run `omascribe` afterwards. It can coexist
 with the official `omawrite` package: binaries, desktop entries, settings and
 recovery data use separate names. Existing Omawrite preferences and drafts are
@@ -30,6 +30,19 @@ automatically. Every GitHub release also requires updating the PKGBUILD and
 publishing its matching AUR recipe. See [packaging and release updates](docs/packaging.md)
 for the mandatory workflow and `bin/harness prepare-aur` helper. Omascribe is not distributed through the
 official Omarchy package repository.
+
+## Release 1.1.0
+
+Omascribe 1.1.0 aligns with upstream Omawrite improvements through `7c794f2` while
+preserving Omascribe's Split/Preview views, `EditorSession` document protections,
+local JSON agent control, and Arch packaging. Highlights include caret-aware
+Markdown markers, strikethrough and toggle-at-caret formatting, fenced/inline code
+literal handling, list Tab nesting, diacritic-insensitive search, 50%–300% text
+zoom, Copy as HTML, out-of-process D-Bus `PortalFilePicker`, 50-language Omarchy
+localization, large-file performance improvements, and theme-aware panels and
+dialogs. See the [release notes](docs/releases/1.1.0.md) for details and
+verification. The GitHub release includes an Arch package and a standalone AUR
+recipe; AUR publication remains pending maintainer account and SSH access.
 
 ## Release 1.0.0
 
