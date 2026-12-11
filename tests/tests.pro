@@ -1,4 +1,4 @@
-QT += core gui quick testlib
+QT += core gui concurrent quick widgets printsupport quickcontrols2 quickdialogs2 dbus network testlib
 CONFIG += testcase c++17
 TEMPLATE = app
 TARGET = tst_omascribe
@@ -7,14 +7,19 @@ INCLUDEPATH += ../src
 SOURCES += \
     tst_omascribe.cpp \
     ../src/backend.cpp \
-    ../src/markdownhighlighter.cpp
+    ../src/controltransport.cpp \
+    ../src/editorsession.cpp \
+    ../src/markdownhighlighter.cpp \
+    ../src/portalfilepicker.cpp \
+    ../src/runtimeprofile.cpp \
+    ../src/translator.cpp
 HEADERS += \
+    ../src/appversion.h \
     ../src/backend.h \
-    ../src/markdownhighlighter.h
-
-QT += widgets printsupport quickcontrols2 quickdialogs2 dbus
-
-QT += network
-SOURCES += ../src/runtimeprofile.cpp ../src/editorsession.cpp ../src/controltransport.cpp
-HEADERS += ../src/runtimeprofile.h ../src/editorsession.h ../src/controltransport.h
+    ../src/controltransport.h \
+    ../src/editorsession.h \
+    ../src/markdownhighlighter.h \
+    ../src/portalfilepicker.h \
+    ../src/runtimeprofile.h \
+    ../src/translator.h
 RESOURCES += ../src/resources.qrc

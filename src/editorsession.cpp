@@ -152,7 +152,7 @@ bool EditorSession::diskMatches() const {
     if (currentFile().isEmpty()) return true;
     QFile file(currentFile());
     if (!QFileInfo::exists(currentFile())) return !m_backend->m_hasKnownFileContents;
-    return m_backend->m_hasKnownFileContents && file.open(QIODevice::ReadOnly)
+    return m_backend->m_hasKnownFileContents && file.open(QIODevice::ReadOnly | QIODevice::Text)
         && file.readAll() == m_backend->m_lastKnownFileContents;
 }
 QJsonObject EditorSession::saveFile(const QString &path, bool overwrite) {
@@ -207,14 +207,15 @@ QJsonObject EditorSession::transition(const QString &action, const QString &path
     }
     // The replacement was read before clearing any draft. Commit this exact
     // snapshot, rather than re-reading a potentially vanished target.
-    m_backend->loadDocumentText(QString::fromUtf8(prepared));
-    m_backend->m_lastKnownFileContents = prepared;
-    m_backend->m_hasKnownFileContents = true;
+    const Backend::DecodedFile decoded = Backend::decodeFileContents(prepared);
+    m_backend->loadDocumentText(decoded.text);
+    emit m_backend->fileOpened();
+    m_backend->setKnownFileContents(decoded.contents);
     m_backend->setFileUrl(QUrl::fromLocalFile(path));
     m_backend->watchCurrentFile();
     m_backend->setModified(false);
     m_backend->clearRecovery();
-    m_backend->setStatus(QStringLiteral("Opened %1").arg(m_backend->fileName()));
+    m_backend->setStatus(Backend::tr("Opened %1").arg(m_backend->fileName()));
     m_externalChanged = false;
     m_externalDeleted = false;
     advance();
@@ -328,8 +329,7 @@ QJsonObject EditorSession::execute(const QJsonObject &request) {
     deadline.start(1500);
     loop.exec();
     // Flush the word-count debounce before taking the visible snapshot.
-    m_backend->m_wordCountTimer.stop();
-    m_backend->refreshWordCount();
+    m_backend->syncWordCountNow();
     const QImage image = m_window->grabWindow();
     m_capturing = false;
     refresh();
@@ -377,6 +377,15 @@ void EditorSession::requestOpen(const QUrl &url) {
         emit pendingChanged();
         emit unsavedDecisionRequested();
     } else finishUi(transition(QStringLiteral("open"), path, {}));
+}
+void EditorSession::openStartupFile(const QUrl &url) {
+    const QFileInfo info(url.toLocalFile());
+    if (m_backend->modified() || (url.isLocalFile() && !info.exists() && info.absoluteDir().exists())) {
+        m_backend->openOrStartFile(url);
+        refresh();
+        return;
+    }
+    requestOpen(url);
 }
 bool EditorSession::requestClose() {
     if (m_closeReady) return true;

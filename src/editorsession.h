@@ -22,6 +22,7 @@ public:
     void completeClose();
 
     Q_INVOKABLE void requestOpen(const QUrl &url);
+    void openStartupFile(const QUrl &url);
     Q_INVOKABLE bool requestClose();
     Q_INVOKABLE void requestSave();
     Q_INVOKABLE void requestSaveAs();

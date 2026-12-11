@@ -4,14 +4,17 @@
 #include <QPointer>
 #include <QByteArray>
 #include <QFileSystemWatcher>
+#include <QFutureWatcher>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 #include <memory>
 
 class MarkdownHighlighter;
+class QFont;
 class QTextDocument;
 class QWindow;
 class QLockFile;
@@ -29,7 +32,10 @@ class Backend : public QObject {
     Q_PROPERTY(QString themeBackground READ themeBackground NOTIFY themeColorsChanged)
     Q_PROPERTY(QString themeForeground READ themeForeground NOTIFY themeColorsChanged)
     Q_PROPERTY(QString themeAccent READ themeAccent NOTIFY themeColorsChanged)
+    Q_PROPERTY(QString themeAccentForeground READ themeAccentForeground NOTIFY themeColorsChanged)
     Q_PROPERTY(QString themeSelection READ themeSelection NOTIFY themeColorsChanged)
+    Q_PROPERTY(QString themeSelectionForeground READ themeSelectionForeground NOTIFY themeColorsChanged)
+    Q_PROPERTY(QString themePanelBackground READ themePanelBackground NOTIFY themeColorsChanged)
     Q_PROPERTY(QString editorFont READ editorFont WRITE setEditorFont NOTIFY editorFontChanged)
     Q_PROPERTY(QStringList availableFonts READ availableFonts CONSTANT)
     Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
@@ -50,12 +56,18 @@ public:
     int wordCount() const { return m_wordCount; }
     bool darkMode() const { return m_darkMode; }
     void setDarkMode(bool darkMode);
-    qreal textScale() const { return m_textScale; }
+    // What the desktop/profile asks for, times what the user asked for on top of it.
+    qreal textScale() const { return m_desktopTextScale * m_textZoom; }
     void setTextScale(qreal textScale);
+    qreal desktopTextScale() const { return m_desktopTextScale; }
+    qreal textZoom() const { return m_textZoom; }
     QString themeBackground() const { return m_themeBackground; }
     QString themeForeground() const { return m_themeForeground; }
     QString themeAccent() const { return m_themeAccent; }
+    QString themeAccentForeground() const { return readableOn(m_themeAccent); }
     QString themeSelection() const { return m_themeSelection; }
+    QString themeSelectionForeground() const { return m_themeSelectionForeground; }
+    QString themePanelBackground() const { return m_themePanelBackground; }
     QString editorFont() const { return m_editorFont; }
     void setEditorFont(const QString &family);
     QStringList availableFonts() const;
@@ -69,30 +81,53 @@ public:
     static int countWords(const QString &text);
     static QString normalizedLinkUrl(const QString &clipboardText);
     static QString suggestedFileName(const QString &text);
+    static QString untitledName();
+    static QString tomlValue(const QString &text);
+    static QString readableOn(const QString &color);
+    static QFont printFont(const QFont &editorFont, qreal screenDpi);
 
     Q_INVOKABLE void attachDocument(QObject *textDocument);
     Q_INVOKABLE void openDialog();
+    Q_INVOKABLE QString suggestedOpenDirectory() const;
     Q_INVOKABLE bool open(const QUrl &url);
+    void openOrStartFile(const QUrl &url);
     Q_INVOKABLE void save();
     Q_INVOKABLE void saveForClose();
     Q_INVOKABLE void saveAsDialog();
     Q_INVOKABLE void saveAs(const QUrl &url);
+    Q_INVOKABLE void setStatus(const QString &status);
     Q_INVOKABLE void fileDialogCanceled();
     Q_INVOKABLE void discardRecovery();
     Q_INVOKABLE void reloadFromDisk();
     Q_INVOKABLE void keepExternalVersion();
+    Q_INVOKABLE void increaseTextSize();
+    Q_INVOKABLE void decreaseTextSize();
+    Q_INVOKABLE void resetTextSize();
     Q_INVOKABLE void printDocument();
+    Q_INVOKABLE void copyAsHtml();
     Q_INVOKABLE void newWindow();
     Q_INVOKABLE QString clipboardUrl() const;
     Q_INVOKABLE QString clipboardText() const;
+    Q_INVOKABLE QString documentText() const { return currentDocumentText(); }
     Q_INVOKABLE bool editorTextChanged();
-    Q_INVOKABLE QVariantList hiddenRangesAt(int position) const;
+    Q_INVOKABLE void setCaretPosition(int position);
+    Q_INVOKABLE QString linkUrlAt(int position) const;
+    Q_INVOKABLE QVariantMap emphasisSpanAt(int position, const QString &marker) const;
+    Q_INVOKABLE int cursorPositionStep(int position, int direction) const;
     Q_INVOKABLE void setSearchHighlight(const QString &query, int currentMatchStart);
+    Q_INVOKABLE QVariantList searchMatches(const QString &query) const;
+    Q_INVOKABLE void replaceRange(int start, int end, const QString &text);
+    Q_INVOKABLE void replaceAll(const QString &query, const QString &replacement);
+    Q_INVOKABLE bool insideFence(int position) const;
     Q_INVOKABLE void openExternalUrl(const QUrl &url);
     Q_INVOKABLE QVariantMap windowGeometry() const;
     Q_INVOKABLE void saveWindowGeometry(int x, int y, int width, int height, bool maximized);
     Q_INVOKABLE void documentFontChanged();
     Q_INVOKABLE void formatPreviewDocument(QObject *textDocument, qreal fontPixelSize, const QString &markdown);
+
+public slots:
+    // The untitled name follows the language.
+    void retranslate();
 
 signals:
     void fileUrlChanged();
@@ -109,21 +144,32 @@ signals:
     void openDialogRequested();
     void saveDialogRequested(const QUrl &suggestedUrl);
     void saveSucceeded();
+    void saveFailed();
+    void fileOpened();
     void externalChangeDetected(bool deleted, bool locallyModified);
     void documentLoaded();
     void documentTextChanged();
 
 private:
     friend class EditorSession;
+
+    struct DecodedFile {
+        QByteArray contents;
+        QString text;
+    };
+    static DecodedFile decodeFileContents(const QByteArray &raw);
+
     void loadDocumentText(const QString &text);
+    qreal steppedTextZoom(int direction) const;
+    void setTextZoom(qreal zoom);
     void setFileUrl(const QUrl &url);
     void setModified(bool modified);
-    void setStatus(const QString &status);
     bool saveTo(const QUrl &url, const QString &writePath = {});
     QUrl suggestedSaveUrl() const;
     QString currentDocumentText() const;
     void setWordCount(int words);
     void refreshWordCount();
+    void syncWordCountNow();
     void scheduleWordCount();
     void applyDocumentTypography();
     void reapplyTypographyToChange();
@@ -132,7 +178,13 @@ private:
     void restoreRecovery();
     void clearRecovery();
     QString recoveryPath() const;
+    bool diskMatchesKnownContents() const;
+    void reportExternalChange(bool deleted);
+    void setKnownFileContents(const QByteArray &contents);
+    void clearKnownFileContents();
+    void unwatchFiles();
     void watchCurrentFile();
+    void checkWatchedFile();
     void loadOmarchyTheme();
     void watchOmarchyTheme();
 
@@ -141,19 +193,29 @@ private:
     QString m_status;
     int m_wordCount = 0;
     bool m_darkMode = true;
-    qreal m_textScale = 1.0;
+    // The desktop's light/dark setting, used when the Omarchy theme names none.
+    bool m_systemDarkMode = true;
+    qreal m_desktopTextScale = 1.0;
+    qreal m_textZoom = 1.0;
     bool m_loading = false;
     bool m_closeAfterSave = false;
     bool m_formattingTypography = false;
-    int m_formattedBlockCount = 0;
     int m_lastChangePos = 0;
     int m_lastChangeAdded = 0;
     QTimer m_wordCountTimer;
+    // Counting a large document stalls typing, so counts run on a worker
+    // thread. A load outdates the count in flight, and its result is dropped.
+    QFutureWatcher<int> m_wordCountWatcher;
+    bool m_wordCountStale = false;
+    bool m_wordCountAgain = false;
     QTimer m_recoveryTimer;
     QFileSystemWatcher m_fileWatcher;
+    QTimer m_fileCheckTimer;
+    bool m_fileMissing = false;
     QPointer<QTextDocument> m_document;
     QPointer<QWindow> m_parentWindow;
     QPointer<MarkdownHighlighter> m_highlighter;
+    int m_caretPosition = 0;
     QString m_lastDocumentText;
     QByteArray m_lastKnownFileContents;
     bool m_hasKnownFileContents = false;
@@ -164,8 +226,11 @@ private:
     QString m_themeForeground;
     QString m_themeAccent;
     QString m_themeSelection;
+    QString m_themeSelectionForeground;
+    QString m_themePanelBackground;
     QString m_editorFont;
     QString m_viewMode = QStringLiteral("source");
     qreal m_splitRatio = 0.5;
     QFileSystemWatcher m_themeWatcher;
+    QTimer m_themeReloadTimer;
 };

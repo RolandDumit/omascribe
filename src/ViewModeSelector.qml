@@ -8,6 +8,8 @@ Rectangle {
     property real textScale: 1
     property color textColor
     property color accentColor
+    property color tooltipColor: "#22221f"
+    property color tooltipTextColor: "#d0d0d0"
     signal modeChosen(string mode)
 
     implicitWidth: buttons.width + 4
@@ -26,10 +28,22 @@ Rectangle {
         autoExclusive: true
         checked: selector.mode === view
         Accessible.name: title
-        ToolTip.visible: hovered
-        ToolTip.delay: 500
-        ToolTip.text: title
         onClicked: selector.modeChosen(view)
+        ToolTip {
+            id: modeTip
+            visible: button.hovered
+            delay: 500
+            text: button.title
+            background: Rectangle {
+                radius: 4
+                color: selector.tooltipColor
+            }
+            contentItem: Text {
+                text: modeTip.text
+                font: modeTip.font
+                color: selector.tooltipTextColor
+            }
+        }
         background: Rectangle {
             radius: 3
             color: button.checked || button.hovered || button.activeFocus
@@ -82,8 +96,8 @@ Rectangle {
     Row {
         id: buttons
         anchors.centerIn: parent
-        ModeButton { objectName: "sourceModeButton"; view: "source"; title: "Source" }
-        ModeButton { objectName: "splitModeButton"; view: "split"; title: "Split view" }
-        ModeButton { objectName: "previewModeButton"; view: "preview"; title: "Preview" }
+        ModeButton { objectName: "sourceModeButton"; view: "source"; title: qsTr("Source") }
+        ModeButton { objectName: "splitModeButton"; view: "split"; title: qsTr("Split view") }
+        ModeButton { objectName: "previewModeButton"; view: "preview"; title: qsTr("Preview") }
     }
 }

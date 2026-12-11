@@ -8,6 +8,7 @@ Flickable {
     property real textScale: 1
     readonly property bool userScrolling: moving || wheelScroll.running || verticalBar.pressed
     signal scrollNavigated()
+    signal zoomStep(int direction)
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {
@@ -21,7 +22,12 @@ Flickable {
 
     Timer {
         id: scrollLinger
+        objectName: "scrollLinger"
         interval: 600
+    }
+
+    function flashScrollBar() {
+        scrollLinger.restart();
     }
 
     // Flickable turns a wheel notch into a flick sized by the small
@@ -111,6 +117,29 @@ Flickable {
         }
     }
 
+    // Ctrl+wheel changes the text size, as it does in a browser. A
+    // wheel notch is a whole step, but a touchpad trickles in pixels,
+    // so bank the fractions and step once a whole one is scrolled.
+    property real zoomNotches: 0
+
+    function zoomByWheel(wheel) {
+        var notches = wheel.pixelDelta.y !== 0
+            ? wheel.pixelDelta.y / 50
+            : wheel.angleDelta.y / 120;
+        if (zoomNotches * notches < 0)
+            zoomNotches = 0;
+
+        zoomNotches += notches;
+        while (zoomNotches >= 1) {
+            viewport.zoomStep(1);
+            zoomNotches -= 1;
+        }
+        while (zoomNotches <= -1) {
+            viewport.zoomStep(-1);
+            zoomNotches += 1;
+        }
+    }
+
     WheelHandler {
         // Wayland compositors route every pointer's scroll through
         // one seat device that Qt classifies as a touchpad, so the
@@ -120,6 +149,12 @@ Flickable {
         // finger scrolling carries pixel-precise pixelDelta.
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: function(wheel) {
+            if (wheel.modifiers & Qt.ControlModifier) {
+                viewport.zoomByWheel(wheel);
+                wheel.accepted = true;
+                return;
+            }
+
             scrollLinger.restart();
             var horizontal = wheel.pixelDelta.x !== 0
                 ? wheel.pixelDelta.x : wheel.angleDelta.x / 120 * wheelStep;

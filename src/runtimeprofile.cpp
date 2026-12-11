@@ -78,6 +78,10 @@ QString RuntimeProfile::themeDirectory() {
     return profilePath.isEmpty() ? QDir::homePath() + QStringLiteral("/.local/state/omarchy/current/theme")
                                  : profilePath + QStringLiteral("/theme");
 }
+QString RuntimeProfile::languageFile() {
+    return profilePath.isEmpty() ? QString()
+                                 : profilePath + QStringLiteral("/language");
+}
 QString RuntimeProfile::socketDirectory() {
     if (!profilePath.isEmpty()) return runtimePath + QStringLiteral("/control");
     const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);

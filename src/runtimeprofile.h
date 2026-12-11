@@ -9,6 +9,7 @@ bool configure(const QString &directory, QString *error = nullptr, bool prepare 
 QString path();
 QString dataDirectory();
 QString themeDirectory();
+QString languageFile();
 QString socketDirectory();
 qreal textScale();
 void initializeApplication(QApplication &app);

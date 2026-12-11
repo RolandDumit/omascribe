@@ -15,6 +15,7 @@
 #include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QClipboard>
+#include <QMimeData>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -33,6 +34,7 @@
 #include "editorsession.h"
 #include "markdownhighlighter.h"
 #include "runtimeprofile.h"
+#include "translator.h"
 
 namespace {
 QByteArray jsonBytes(const QJsonObject &object) {
@@ -189,8 +191,158 @@ private slots:
     }
     void countsWords() {
         QCOMPARE(Backend::countWords(QStringLiteral("one two-three don't 42")), 4);
-        QCOMPARE(Backend::countWords(QStringLiteral("你好 世界")), 2);
+        QCOMPARE(Backend::countWords(QStringLiteral("你好 世界")), 4);
+        QCOMPARE(Backend::countWords(QStringLiteral("你好、世界！")), 4);
+        QCOMPARE(Backend::countWords(QStringLiteral("コーヒー")), 4);
         QCOMPARE(Backend::countWords(QString()), 0);
+    }
+    void highlightsMarkdownAndCodeLiterals() {
+        // Inline code keeps emphasis and links literal; stray asterisks and snake_case stay plain.
+        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("`*not italic*` and `a_b_c` and `[a](b)`")).isEmpty());
+        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("2 * 3 * 4 and snake_case_name")).isEmpty());
+        QVERIFY(MarkdownHighlighter::isThematicBreak(QStringLiteral("---")));
+        QVERIFY(MarkdownHighlighter::isThematicBreak(QStringLiteral("* * *")));
+        QVERIFY(MarkdownHighlighter::inlineMarkup(QStringLiteral("***")).isEmpty());
+        // Bold+italic, strikethrough, and unescaped link destinations.
+        const auto bi = MarkdownHighlighter::inlineMarkup(QStringLiteral("***both*** and ~~gone~~"));
+        QCOMPARE(bi.size(), 3);
+        QCOMPARE(bi.at(0).kind, MarkdownHighlighter::InlineKind::Bold);
+        QCOMPARE(bi.at(1).kind, MarkdownHighlighter::InlineKind::Italic);
+        QCOMPARE(bi.at(2).kind, MarkdownHighlighter::InlineKind::Strikethrough);
+        QCOMPARE(MarkdownHighlighter::linkUrlAt(QStringLiteral("[doc](https://example.com/a\\(1\\))"), 2),
+                 QStringLiteral("https://example.com/a(1)"));
+        // Fenced code blocks require matching fence char and length.
+        QCOMPARE(MarkdownHighlighter::openingFenceLength(QStringLiteral("````cpp")), 4);
+        QVERIFY(!MarkdownHighlighter::closesFence(QStringLiteral("```"), 4, QLatin1Char('`')));
+        QVERIFY(!MarkdownHighlighter::closesFence(QStringLiteral("~~~~"), 4, QLatin1Char('`')));
+        QVERIFY(MarkdownHighlighter::closesFence(QStringLiteral("````"), 4, QLatin1Char('`')));
+        QCOMPARE(MarkdownHighlighter::openingFenceLength(QStringLiteral("```inline```")), 0);
+    }
+    void matchesSearchAcrossDiacritics() {
+        const QString text = QStringLiteral("O țară și o ţară și Tara");
+        QCOMPARE(MarkdownHighlighter::findMatches(text, QStringLiteral("tara")), QList<int>({2, 12, 20}));
+        QCOMPARE(MarkdownHighlighter::findMatches(text, QStringLiteral("țară")), QList<int>({2, 12}));
+        QCOMPARE(MarkdownHighlighter::findMatches(text, QStringLiteral("ţară")), QList<int>({2, 12}));
+    }
+    void adjustsAndPersistsTextZoom() {
+        Backend backend;
+        backend.setTextScale(1.25);
+        QCOMPARE(backend.textScale(), 1.25);
+        backend.increaseTextSize();
+        QVERIFY(qFuzzyCompare(backend.textZoom(), 1.1));
+        QVERIFY(qFuzzyCompare(backend.textScale(), 1.25 * 1.1));
+        for (int i = 0; i < 20; ++i) backend.increaseTextSize();
+        QVERIFY(qFuzzyCompare(backend.textZoom(), 3.0));
+        Backend persisted;
+        QVERIFY(qFuzzyCompare(persisted.textZoom(), 3.0));
+        for (int i = 0; i < 30; ++i) persisted.decreaseTextSize();
+        QVERIFY(qFuzzyCompare(persisted.textZoom(), 0.5));
+        persisted.resetTextSize();
+        QVERIFY(qFuzzyCompare(persisted.textZoom(), 1.0));
+    }
+    void copiesCleanHtmlAndScalesPrintFont() {
+        UiFixture fixture;
+        QVERIFY2(fixture.load(m_qmlWarnings), qPrintable(fixture.error));
+        QVERIFY(fixture.replace(0, 0, QStringLiteral("# Title\n\nParagraph with **bold**.")).value("ok").toBool());
+        fixture.backend.copyAsHtml();
+        const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+        QVERIFY(mime && mime->hasHtml());
+        QVERIFY(mime->html().contains(QStringLiteral("<h1")));
+        QVERIFY(!mime->html().contains(QStringLiteral("<p style=")));
+        QVERIFY(mime->text().contains(QStringLiteral("Paragraph with bold.")));
+        QFont editorFont(QStringLiteral("IBM Plex Mono"));
+        editorFont.setPixelSize(20);
+        const QFont printed = Backend::printFont(editorFont, 96.0);
+        QCOMPARE(printed.pixelSize(), -1);
+        QVERIFY(qFuzzyCompare(printed.pointSizeF(), 15.0));
+    }
+    void loadsThemeWithCommentsAndPanelColors() {
+        QCOMPARE(Backend::tomlValue(QStringLiteral("\"#112233\" # inline comment")), QStringLiteral("#112233"));
+        QCOMPARE(Backend::readableOn(QStringLiteral("#ffffff")), QStringLiteral("black"));
+        QCOMPARE(Backend::readableOn(QStringLiteral("#101010")), QStringLiteral("white"));
+        QVERIFY(writeFile(RuntimeProfile::themeDirectory() + QStringLiteral("/colors.toml"),
+            "mode = \"dark\" # theme mode\n"
+            "background = \"#101010\" # bg\n"
+            "foreground = \"#eeeeee\"\n"
+            "accent = \"#9ece6a\"\n"
+            "selection = \"#283457\"\n"
+            "selection_foreground = \"#ffffff\"\n"
+            "lighter_background = \"#1a1b26\"\n"));
+        Backend backend;
+        QCOMPARE(backend.themeBackground(), QStringLiteral("#101010"));
+        QCOMPARE(backend.themeSelectionForeground(), QStringLiteral("#ffffff"));
+        QCOMPARE(backend.themePanelBackground(), QStringLiteral("#1a1b26"));
+        QCOMPARE(backend.themeAccentForeground(), QStringLiteral("black"));
+    }
+    void translatesLiveInIsolatedProfile() {
+        Translator translator(RuntimeProfile::languageFile());
+        QCOMPARE(translator.language(), QStringLiteral("en"));
+        QCOMPARE(translator.translate("Backend", "%n Words", nullptr, 1), QStringLiteral("%n Word"));
+        QCOMPARE(translator.translate("Backend", "%n Words", nullptr, 2), QStringLiteral("%n Words"));
+        QSignalSpy spy(&translator, &Translator::changed);
+        QVERIFY(writeFile(RuntimeProfile::languageFile(), "it\n"));
+        QTRY_COMPARE(spy.count(), 1);
+        QCOMPARE(translator.language(), QStringLiteral("it"));
+        QCOMPARE(translator.translate("Backend", "%n Words", nullptr, 1), QStringLiteral("%n parola"));
+        QCOMPARE(translator.translate("Backend", "%n Words", nullptr, 2), QStringLiteral("%n parole"));
+        QCOMPARE(translator.translate("ViewModeSelector", "Split view"), QStringLiteral("Vista divisa"));
+        QVERIFY(writeFile(RuntimeProfile::languageFile(), "ar\n"));
+        QTRY_COMPARE(spy.count(), 2);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::RightToLeft);
+        QVERIFY(writeFile(RuntimeProfile::languageFile(), "en\n"));
+        QTRY_COMPARE(spy.count(), 3);
+        QCOMPARE(QGuiApplication::layoutDirection(), Qt::LeftToRight);
+    }
+    void editsWithToggleListNestingAndRawSpaces() {
+        UiFixture fixture;
+        QVERIFY2(fixture.load(m_qmlWarnings), qPrintable(fixture.error));
+        QVERIFY(QTest::qWaitForWindowExposed(fixture.window.get()));
+        QObject *editor = fixture.find("sourceEditor"); QVERIFY(editor);
+        QVERIFY(QMetaObject::invokeMethod(editor, "forceActiveFocus"));
+        // Non-breaking space survives document reads and saves via EditorSession.
+        const QString nbspText = QStringLiteral("alpha") + QChar(0x00A0) + QStringLiteral("beta");
+        QVERIFY(fixture.replace(0, 0, nbspText).value("ok").toBool());
+        QCOMPARE(fixture.state().value("text").toString(), nbspText);
+        const QString nbspPath = m_profile->filePath(QStringLiteral("nbsp.md"));
+        QVERIFY(fixture.command("save_as", {{"path", nbspPath}}).value("ok").toBool());
+        QCOMPARE(QString::fromUtf8(readFile(nbspPath)), nbspText);
+        // Opening a file resets the caret to 0.
+        QVERIFY(fixture.command("select", {{"start", 4}, {"end", 4}}).value("ok").toBool());
+        QVERIFY(fixture.command("open", {{"path", nbspPath}}).value("ok").toBool());
+        QCOMPARE(fixture.state().value("cursor").toInt(), 0);
+        // Emoji grapheme stepping crosses surrogate pairs in one step.
+        const QString emoji = QString::fromUtf8("a😀b");
+        QVERIFY(fixture.replace(0, nbspText.size(), emoji).value("ok").toBool());
+        QCOMPARE(fixture.backend.cursorPositionStep(1, 1), 3);
+        QCOMPARE(fixture.backend.cursorPositionStep(3, -1), 1);
+        // Toggle bold/strikethrough at caret, and nest/outdent list items with Tab/Shift+Tab.
+        QVERIFY(fixture.replace(0, emoji.size(), QStringLiteral("- item")).value("ok").toBool());
+        QVERIFY(fixture.command("select", {{"start", 6}, {"end", 6}}).value("ok").toBool());
+        QTest::keyClick(fixture.window.get(), Qt::Key_Tab);
+        QTRY_COMPARE(fixture.state().value("text").toString(), QStringLiteral("    - item"));
+        QTest::keyClick(fixture.window.get(), Qt::Key_Backtab, Qt::ShiftModifier);
+        QTRY_COMPARE(fixture.state().value("text").toString(), QStringLiteral("- item"));
+        // Toggle bold around selection and unwrap from inside caret.
+        QVERIFY(fixture.command("select", {{"start", 2}, {"end", 6}}).value("ok").toBool());
+        QTest::keyClick(fixture.window.get(), Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(fixture.state().value("text").toString(), QStringLiteral("- **item**"));
+        QVERIFY(fixture.command("select", {{"start", 5}, {"end", 5}}).value("ok").toBool());
+        QTest::keyClick(fixture.window.get(), Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(fixture.state().value("text").toString(), QStringLiteral("- item"));
+        // ShortcutsDialog opens cleanly on F1 without warnings.
+        QTest::keyClick(fixture.window.get(), Qt::Key_F1);
+        QObject *shortcuts = fixture.find("shortcutsDialog"); QVERIFY(shortcuts);
+        QTRY_VERIFY(shortcuts->property("opened").toBool());
+        QTest::keyClick(fixture.window.get(), Qt::Key_Escape);
+        QTRY_VERIFY(!shortcuts->property("opened").toBool());
+        // Opening a non-existent startup path binds the path and guards against an external file appearing.
+        QVERIFY(fixture.command("open", {{"path", nbspPath}, {"onUnsaved", "discard"}}).value("ok").toBool());
+        const QString freshPath = m_profile->filePath(QStringLiteral("brand-new.md"));
+        fixture.session.openStartupFile(QUrl::fromLocalFile(freshPath));
+        QCOMPARE(fixture.state().value("file").toString(), freshPath);
+        QCOMPARE(fixture.state().value("text").toString(), QString());
+        QVERIFY(writeFile(freshPath, "appeared externally"));
+        QCOMPARE(errorCode(fixture.command("save")), QStringLiteral("disk_conflict"));
     }
     void normalizesLinks() {
         QCOMPARE(Backend::normalizedLinkUrl(QStringLiteral("www.example.com/path")),
